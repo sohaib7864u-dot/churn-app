@@ -1,110 +1,202 @@
 import joblib
-import numpy as np
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="Customer Churn Prediction", layout="wide")
-st.title("Customer Churn Prediction")
+MODEL_PATH = "model.joblib"
 
-MODEL_PATH = "churn_model.joblib"
+FEATURE_ORDER = [
+    "Customer_Age",
+    "Gender",
+    "Dependent_count",
+    "Education_Level",
+    "Marital_Status",
+    "Income_Category",
+    "Card_Category",
+    "Months_on_book",
+    "Total_Relationship_Count",
+    "Months_Inactive_12_mon",
+    "Contacts_Count_12_mon",
+    "Credit_Limit",
+    "Total_Revolving_Bal",
+    "Avg_Open_To_Buy",
+    "Total_Amt_Chng_Q4_Q1",
+    "Total_Trans_Amt",
+    "Total_Trans_Ct",
+    "Total_Ct_Chng_Q4_Q1",
+    "Avg_Utilization_Ratio",
+    "Avg_Trans_Value",
+    "Inactive_Ratio",
+    "Contacts_per_Product",
+]
+
+GENDER_OPTIONS = ["M", "F"]
+EDUCATION_OPTIONS = [
+    "Uneducated",
+    "High School",
+    "College",
+    "Graduate",
+    "Post-Graduate",
+    "Doctorate",
+    "Unknown",
+]
+MARITAL_OPTIONS = ["Single", "Married", "Divorced", "Unknown"]
+INCOME_OPTIONS = [
+    "Less than $40K",
+    "$40K - $60K",
+    "$60K - $80K",
+    "$80K - $120K",
+    "$120K +",
+    "Unknown",
+]
+CARD_OPTIONS = ["Blue", "Silver", "Gold", "Platinum"]
 
 
 @st.cache_resource
-def load_model():
-    data = joblib.load(MODEL_PATH)
-    return data["pipeline"], data["feature_columns"]
+def load_pipeline(path: str):
+    return joblib.load(path)
 
+
+def add_engineered_features(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy()
+    out["Avg_Trans_Value"] = out["Total_Trans_Amt"] / out["Total_Trans_Ct"].replace(0, pd.NA)
+    out["Avg_Trans_Value"] = pd.to_numeric(out["Avg_Trans_Value"], errors="coerce").fillna(0.0)
+
+    out["Inactive_Ratio"] = out["Months_Inactive_12_mon"] / out["Months_on_book"].replace(0, pd.NA)
+    out["Inactive_Ratio"] = pd.to_numeric(out["Inactive_Ratio"], errors="coerce").fillna(0.0)
+
+    out["Contacts_per_Product"] = (
+        out["Contacts_Count_12_mon"] / out["Total_Relationship_Count"].replace(0, pd.NA)
+    )
+    out["Contacts_per_Product"] = pd.to_numeric(
+        out["Contacts_per_Product"], errors="coerce"
+    ).fillna(0.0)
+    return out
+
+
+st.set_page_config(page_title="Customer Churn Predictor", layout="wide")
+st.title("Customer Churn Prediction (XGBoost Pipeline)")
 
 try:
-    pipeline, feature_columns = load_model()
-except FileNotFoundError:
-    st.error("churn_model.joblib nahi mili. Pehle `python train.py` chalayein.")
+    pipeline = load_pipeline(MODEL_PATH)
+except Exception as e:
+    st.error(f"Model load nahi ho saka ({MODEL_PATH}): {e}")
     st.stop()
-
-threshold = st.sidebar.slider("Churn Threshold", 0.10, 0.90, 0.50, 0.05)
 
 tab1, tab2 = st.tabs(["Single Customer", "Batch CSV"])
 
 with tab1:
-    c1, c2, c3 = st.columns(3)
+    col1, col2, col3 = st.columns(3)
 
-    with c1:
-        Customer_Age = st.number_input("Customer_Age", 18, 100, 45)
-        Gender = st.selectbox("Gender", ["M", "F"])
-        Dependent_count = st.number_input("Dependent_count", 0, 10, 2)
-        Education_Level = st.selectbox(
-            "Education_Level",
-            ["Uneducated", "High School", "College", "Graduate", "Post-Graduate", "Doctorate", "Unknown"],
+    with col1:
+        customer_age = st.number_input("Customer_Age", min_value=18, max_value=100, value=45)
+        gender = st.selectbox("Gender", GENDER_OPTIONS)
+        dependent_count = st.number_input("Dependent_count", min_value=0, max_value=10, value=2)
+        education_level = st.selectbox("Education_Level", EDUCATION_OPTIONS, index=3)
+        marital_status = st.selectbox("Marital_Status", MARITAL_OPTIONS, index=1)
+        income_category = st.selectbox("Income_Category", INCOME_OPTIONS, index=1)
+        card_category = st.selectbox("Card_Category", CARD_OPTIONS, index=0)
+
+    with col2:
+        months_on_book = st.number_input("Months_on_book", min_value=1, max_value=120, value=36)
+        total_rel_count = st.number_input(
+            "Total_Relationship_Count", min_value=1, max_value=10, value=4
         )
-        Marital_Status = st.selectbox("Marital_Status", ["Single", "Married", "Divorced", "Unknown"])
-        Income_Category = st.selectbox(
-            "Income_Category",
-            ["Less than $40K", "$40K - $60K", "$60K - $80K", "$80K - $120K", "$120K +", "Unknown"],
+        months_inactive = st.number_input(
+            "Months_Inactive_12_mon", min_value=0, max_value=12, value=2
         )
-        Card_Category = st.selectbox("Card_Category", ["Blue", "Silver", "Gold", "Platinum"])
+        contacts_count = st.number_input(
+            "Contacts_Count_12_mon", min_value=0, max_value=12, value=3
+        )
+        credit_limit = st.number_input(
+            "Credit_Limit", min_value=0.0, value=8500.0, step=100.0
+        )
+        total_rev_bal = st.number_input(
+            "Total_Revolving_Bal", min_value=0.0, value=1500.0, step=50.0
+        )
+        avg_open_to_buy = st.number_input(
+            "Avg_Open_To_Buy", min_value=0.0, value=7000.0, step=100.0
+        )
 
-    with c2:
-        Months_on_book = st.number_input("Months_on_book", 1, 120, 36)
-        Total_Relationship_Count = st.number_input("Total_Relationship_Count", 1, 10, 4)
-        Months_Inactive_12_mon = st.number_input("Months_Inactive_12_mon", 0, 12, 2)
-        Contacts_Count_12_mon = st.number_input("Contacts_Count_12_mon", 0, 12, 2)
-        Credit_Limit = st.number_input("Credit_Limit", 500.0, 100000.0, 8500.0)
-        Total_Revolving_Bal = st.number_input("Total_Revolving_Bal", 0, 5000, 1200)
+    with col3:
+        amt_chng = st.number_input(
+            "Total_Amt_Chng_Q4_Q1", min_value=0.0, value=0.75, step=0.01
+        )
+        total_trans_amt = st.number_input(
+            "Total_Trans_Amt", min_value=0.0, value=4200.0, step=50.0
+        )
+        total_trans_ct = st.number_input(
+            "Total_Trans_Ct", min_value=0, max_value=300, value=65
+        )
+        ct_chng = st.number_input(
+            "Total_Ct_Chng_Q4_Q1", min_value=0.0, value=0.70, step=0.01
+        )
+        avg_util_ratio = st.number_input(
+            "Avg_Utilization_Ratio", min_value=0.0, max_value=1.0, value=0.18, step=0.01
+        )
 
-    with c3:
-        Avg_Open_To_Buy = st.number_input("Avg_Open_To_Buy", 0.0, 100000.0, 7300.0)
-        Total_Amt_Chng_Q4_Q1 = st.number_input("Total_Amt_Chng_Q4_Q1", 0.0, 5.0, 0.75)
-        Total_Trans_Amt = st.number_input("Total_Trans_Amt", 0, 50000, 4200)
-        Total_Trans_Ct = st.number_input("Total_Trans_Ct", 0, 300, 65)
-        Total_Ct_Chng_Q4_Q1 = st.number_input("Total_Ct_Chng_Q4_Q1", 0.0, 5.0, 0.72)
-        Avg_Utilization_Ratio = st.number_input("Avg_Utilization_Ratio", 0.0, 1.0, 0.25)
+    if st.button("Predict Churn", type="primary"):
+        row = pd.DataFrame(
+            [
+                {
+                    "Customer_Age": customer_age,
+                    "Gender": gender,
+                    "Dependent_count": dependent_count,
+                    "Education_Level": education_level,
+                    "Marital_Status": marital_status,
+                    "Income_Category": income_category,
+                    "Card_Category": card_category,
+                    "Months_on_book": months_on_book,
+                    "Total_Relationship_Count": total_rel_count,
+                    "Months_Inactive_12_mon": months_inactive,
+                    "Contacts_Count_12_mon": contacts_count,
+                    "Credit_Limit": credit_limit,
+                    "Total_Revolving_Bal": total_rev_bal,
+                    "Avg_Open_To_Buy": avg_open_to_buy,
+                    "Total_Amt_Chng_Q4_Q1": amt_chng,
+                    "Total_Trans_Amt": total_trans_amt,
+                    "Total_Trans_Ct": total_trans_ct,
+                    "Total_Ct_Chng_Q4_Q1": ct_chng,
+                    "Avg_Utilization_Ratio": avg_util_ratio,
+                }
+            ]
+        )
+        row = add_engineered_features(row)[FEATURE_ORDER]
 
-    if st.button("Predict", type="primary"):
-        row = pd.DataFrame([{
-            "Customer_Age": Customer_Age,
-            "Gender": Gender,
-            "Dependent_count": Dependent_count,
-            "Education_Level": Education_Level,
-            "Marital_Status": Marital_Status,
-            "Income_Category": Income_Category,
-            "Card_Category": Card_Category,
-            "Months_on_book": Months_on_book,
-            "Total_Relationship_Count": Total_Relationship_Count,
-            "Months_Inactive_12_mon": Months_Inactive_12_mon,
-            "Contacts_Count_12_mon": Contacts_Count_12_mon,
-            "Credit_Limit": Credit_Limit,
-            "Total_Revolving_Bal": Total_Revolving_Bal,
-            "Avg_Open_To_Buy": Avg_Open_To_Buy,
-            "Total_Amt_Chng_Q4_Q1": Total_Amt_Chng_Q4_Q1,
-            "Total_Trans_Amt": Total_Trans_Amt,
-            "Total_Trans_Ct": Total_Trans_Ct,
-            "Total_Ct_Chng_Q4_Q1": Total_Ct_Chng_Q4_Q1,
-            "Avg_Utilization_Ratio": Avg_Utilization_Ratio,
-        }])[feature_columns]
+        pred = pipeline.predict(row)[0]
+        st.subheader("Result")
+        st.write(f"**Predicted Class:** `{pred}`")
 
-        prob = float(pipeline.predict_proba(row)[0, 1])
-        st.metric("Churn Probability", f"{prob:.2%}")
-        if prob >= threshold:
-            st.warning("High Churn Risk")
-        else:
-            st.success("Low Churn Risk")
+        if hasattr(pipeline, "predict_proba"):
+            proba = pipeline.predict_proba(row)[0]
+            classes = getattr(pipeline, "classes_", range(len(proba)))
+            prob_df = pd.DataFrame({"Class": classes, "Probability": proba})
+            st.dataframe(prob_df, use_container_width=True)
 
 with tab2:
-    file = st.file_uploader("CSV upload karein", type=["csv"])
-    if file is not None:
-        df_up = pd.read_csv(file)
-        drop_cols = [c for c in df_up.columns if c == "CLIENTNUM" or c.startswith("Naive_Bayes")]
-        clean = df_up.drop(columns=drop_cols + ["Attrition_Flag"], errors="ignore")
-
-        probs = pipeline.predict_proba(clean[feature_columns])[:, 1]
-        out = df_up.copy()
-        out["churn_prob"] = np.round(probs, 4)
-        out["churn_pred"] = (probs >= threshold).astype(int)
-
-        st.dataframe(out.head(50), use_container_width=True)
-        st.download_button(
-            "Download CSV",
-            out.to_csv(index=False).encode("utf-8"),
-            "churn_predictions.csv",
-            "text/csv",
-        )
+    uploaded = st.file_uploader("CSV file upload karein", type=["csv"])
+    if uploaded is not None:
+        df = pd.read_csv(uploaded)
+        required_base = [
+            c
+            for c in FEATURE_ORDER
+            if c not in {"Avg_Trans_Value", "Inactive_Ratio", "Contacts_per_Product"}
+        ]
+        missing = [c for c in required_base if c not in df.columns]
+        if missing:
+            st.error(f"Missing columns: {missing}")
+        else:
+            X = add_engineered_features(df)[FEATURE_ORDER]
+            preds = pipeline.predict(X)
+            result_df = df.copy()
+            result_df["Prediction"] = preds
+            if hasattr(pipeline, "predict_proba"):
+                proba = pipeline.predict_proba(X)
+                for idx, cls in enumerate(getattr(pipeline, "classes_", range(proba.shape[1]))):
+                    result_df[f"Prob_{cls}"] = proba[:, idx]
+            st.dataframe(result_df, use_container_width=True)
+            st.download_button(
+                "Download Predictions CSV",
+                data=result_df.to_csv(index=False).encode("utf-8"),
+                file_name="predictions.csv",
+                mime="text/csv",
+            )
